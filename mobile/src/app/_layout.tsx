@@ -17,6 +17,8 @@ function Gate() {
   const { ready, profile, offline, refresh, forget } = useSession();
   const segments = useSegments();
   const pushed = useRef(false);
+  const route = useRef<string | undefined>(undefined);
+  route.current = segments[0];
 
   useEffect(() => {
     if (!ready || offline) return;
@@ -28,17 +30,21 @@ function Gate() {
   useEffect(() => {
     if (!profile) return;
     if (!pushed.current) { pushed.current = true; registerPush().catch(() => {}); ensureBackgroundSync(); }
-    syncCalls().catch(() => {});
     checkAlerts().catch(() => {});
     let stopLive: (() => void) | null = null;
     startLiveAlerts().then((stop) => { stopLive = stop; }).catch(() => {});
     // back from the dialer: sync the phone's call log, then ask how the call went
-    const sub = AppState.addEventListener("change", async (s) => {
+    const ask = async () => {
+      await syncCalls().catch(() => {});
+      if (route.current === "log-call" || !canWork(profile)) return;
+      const p = await takePendingCall().catch(() => null);
+      if (p) router.push({ pathname: "/log-call", params: { leadId: p.leadId, phone: p.phone, name: p.name, at: String(p.at), attempt: p.id ?? "" } });
+    };
+    ask();
+    const sub = AppState.addEventListener("change", (s) => {
       if (s !== "active") return;
-      syncCalls().catch(() => {});
       checkAlerts().catch(() => {});
-      const p = await takePendingCall();
-      if (p && canWork(profile)) router.push({ pathname: "/log-call", params: { leadId: p.leadId, phone: p.phone, name: p.name, at: String(p.at) } });
+      ask();
     });
     const tap = Notifications.addNotificationResponseReceivedListener((r) => {
       const leadId = (r.notification.request.content.data as { lead_id?: string } | undefined)?.lead_id;

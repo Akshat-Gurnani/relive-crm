@@ -20,7 +20,7 @@ const db = new pg.Client({ connectionString: dbUrl() });
 await db.connect();
 const steps = [
   ["local/bootstrap.sql", read("local", "bootstrap.sql")],
-  ["storage stand-in", "create schema if not exists storage; create table if not exists storage.buckets(id text primary key, name text, public boolean); create table if not exists storage.objects(id uuid primary key default gen_random_uuid(), bucket_id text, name text, owner uuid);"],
+  ["storage stand-in", "create schema if not exists storage; create table if not exists storage.buckets(id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]); create table if not exists storage.objects(id uuid primary key default gen_random_uuid(), bucket_id text, name text, owner uuid);"],
   // every migration in order; the Cratio rule seed at the end of 0024 needs the live projects and staff, so it is skipped here
   ...fs.readdirSync(path.join(ROOT, "supabase", "migrations")).filter((f) => /^\d{4}_.*\.sql$/.test(f)).sort().map((f) => {
     let sql = read("supabase", "migrations", f);
@@ -28,7 +28,7 @@ const steps = [
     return [f, sql];
   }),
   ["seed.sql", read("supabase", "seed.sql")],
-  ...(demo ? [["local/seed_demo.sql", read("local", "seed_demo.sql")]] : []),
+  ...(demo ? [["local/seed_demo.sql", read("local", "seed_demo.sql")], ["local/seed_playbooks_demo.sql", read("local", "seed_playbooks_demo.sql")]] : []),
 ];
 for (const [name, sql] of steps) {
   try { await db.query(sql); console.log("ok  ", name); }

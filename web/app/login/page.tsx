@@ -1,6 +1,8 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { Emoji, Notice, type EmojiName } from "@/components/ui";
+import { tourEnabled } from "@/lib/tour";
+import { startTour } from "@/app/(app)/tour/actions";
 
 const MESSAGES: Record<string, string> = {
   invalid: "Email or password is incorrect.",
@@ -47,6 +49,12 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             <div><label className="label" htmlFor="password">Password</label><input id="password" name="password" type="password" required autoComplete="current-password" className="input h-11" /></div>
             <button className="btn h-11 w-full" type="submit">Sign in</button>
           </form>
+          {tourEnabled() && (
+            <form action={startTour} className="mt-4 rounded-xl border border-accent/30 bg-accent/[.06] p-4">
+              <p className="text-[13px]"><b>Local demo</b>: walk through the follow-up playbooks and the new lead status, step by step. No password needed.</p>
+              <button className="btn mt-3 w-full" type="submit">Start the demo tour</button>
+            </form>
+          )}
           {error === "no-access" && (
             <form action="/signout" method="post" className="mt-3"><button className="text-[13px] text-mute underline" type="submit">Sign out</button></form>
           )}

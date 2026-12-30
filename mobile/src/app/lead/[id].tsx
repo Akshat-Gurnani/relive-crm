@@ -5,6 +5,7 @@ import DateTimePicker from "@react-native-community/datetimepicker";
 import * as Haptics from "expo-haptics";
 import { Avatar, Button, Card, Chip, Field, Pill, Screen, T, s } from "../../components/ui";
 import { Sheet } from "../../components/sheet";
+import { VisitOutcomes } from "../../components/visit-outcomes";
 import { sb } from "../../lib/supabase";
 import { refs } from "../../lib/data";
 import { useSession } from "../../lib/session";
@@ -118,6 +119,8 @@ export default function LeadScreen() {
           {lead.reenquiry_count ? <T v="small" style={{ color: C.warn }}>Enquired again {lead.reenquiry_count} time(s)</T> : null}
           {lead.description ? <T v="small">{lead.description}</T> : null}
         </Card>
+
+        <VisitOutcomes leadId={lead.id} onSaved={load} />
 
         <View style={[s.row, { justifyContent: "space-between" }]}>
           <T v="eyebrow">Timeline</T>

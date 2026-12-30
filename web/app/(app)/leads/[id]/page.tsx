@@ -6,7 +6,10 @@ import { getRefs } from "@/lib/refs";
 import { applyLeadFilters, listQueryString, openStageIds, searchSelect } from "@/lib/leads-query";
 import { fillTemplate, mailLink, waLink } from "@/lib/templates";
 import { Avatar, Emoji, Empty, Notice, PageHeader, StageBadge, TempBadge, type EmojiName } from "@/components/ui";
-import { AfterCallPrompt, CallButton, ConfirmButton } from "@/components/client";
+import { CallButton, ConfirmButton } from "@/components/client";
+import { OutcomeForm, WhatsAppMessage } from "@/components/playbooks";
+import { ACTION_LABEL, getOutcomeCodes, getPlan, playbooksEnabled, type PendingCall } from "@/lib/playbooks";
+import { recordOutcome, recordVisitOutcome, completeTask } from "../../playbooks/actions";
 import { TaskList } from "@/components/task-list";
 import type { Call, LeadDetail, Person, Task, Template } from "@/lib/types";
 import {
@@ -68,6 +71,15 @@ export default async function LeadPage({ params, searchParams }: { params: Promi
     sb.rpc("lead_history", { p_lead: id, p_limit: 300 }),
     sb.from("lead_views").select("user_id,first_at,last_at,views").eq("lead_id", id).order("last_at", { ascending: false }),
   ]);
+  const [codes, { plan, task: nextTask }, pbOn, pendRes, statusRes] = await Promise.all([
+    getOutcomeCodes(sb), getPlan(sb, id), playbooksEnabled(sb), sb.rpc("pending_outcomes"),
+    sb.from("lead_status").select("stage,situation,next_title,next_due,last_outcome,last_outcome_at,fit_known,heat,health,status_v2").eq("lead_id", id).maybeSingle(),
+  ]);
+  const st = statusRes.data as { stage: string; situation: string | null; next_title: string | null; next_due: string | null; last_outcome: string | null; last_outcome_at: string | null; fit_known: number; heat: "hot" | "warm" | "cold" | null; health: string | null; status_v2: boolean } | null;
+  const v2 = !!st?.status_v2;
+  const pendingHere = ((pendRes.data ?? []) as PendingCall[]).filter((c) => c.lead_id === id);
+  const callCodes = codes.filter((c) => c.kind === "call");
+  const visitCodes = codes.filter((c) => c.kind === "visit");
   const changes = (changeRes.data ?? []) as Change[];
   const views = (viewRes.data ?? []) as View[];
   const stageName = new Map(refs.stages.map((s) => [s.id, s.name]));
@@ -136,6 +148,12 @@ export default async function LeadPage({ params, searchParams }: { params: Promi
   const owner = lead.assigned_to ? refs.staffName.get(lead.assigned_to) ?? "–" : null;
   const vars = { name: person.full_name?.split(" ")[0] ?? "", project: lead.project?.name ?? "our projects", agent: profile.full_name, agent_phone: (meRes.data as { phone: string | null } | null)?.phone ?? "" };
   const outcomes = refs.picklists.call_outcome ?? [];
+  const picks = { budget: refs.picklists.budget, property_type: refs.picklists.property_type, location: refs.picklists.location, purpose: refs.picklists.purpose, timeline: refs.picklists.timeline };
+  const qual = lead as unknown as { budget_band: string | null; property_type: string | null; location_pref: string | null; purpose: string | null; timeline: string | null; followup_source: string | null };
+  const lostSuggest = one(sp.lost);
+  const lostStage = refs.stages.find((s) => s.kind === "lost");
+  const lostReason = lostSuggest ? refs.reasons.find((r) => r.name.toLowerCase() === lostSuggest.toLowerCase()) : undefined;
+  const leadRet = tabHref("activity");
   const openTasks = tasks.filter((t) => t.status === "open").length;
   const talk = calls.reduce((n, c) => n + c.duration_seconds, 0);
   // time spent in each stage, from the stage history
@@ -201,7 +219,9 @@ export default async function LeadPage({ params, searchParams }: { params: Promi
 
       <div className="page-in grid grid-cols-2 border-b border-line/[.08] bg-white/[.02] backdrop-blur-xl md:grid-cols-6">
         <Stat label="Stage">{lead.stage && <StageBadge name={lead.stage.name} kind={lead.stage.kind} />}</Stat>
-        <Stat label="Temperature · priority"><TempBadge t={lead.temperature} /><span className="ml-2 text-[12px] text-mute">{lead.priority}</span></Stat>
+        {v2
+          ? <Stat label="Heat · fit">{st?.heat ? <TempBadge t={st.heat} /> : <span className="text-mute">–</span>}<span className="ml-2 text-[12px] text-mute">{st?.fit_known ?? 0} of 5 known</span></Stat>
+          : <Stat label="Temperature · priority"><TempBadge t={lead.temperature} /><span className="ml-2 text-[12px] text-mute">{lead.priority}</span></Stat>}
         <Stat label="Next follow-up">
           <span className={overdue ? "font-medium text-bad" : ""}>{lead.next_followup_at ? dateTime(lead.next_followup_at) : <span className="text-mute">None set</span>}</span>
           {lead.next_followup_note && <span className="block truncate text-[12px] text-mute">{lead.next_followup_note}</span>}
@@ -229,7 +249,40 @@ export default async function LeadPage({ params, searchParams }: { params: Promi
         </div>
       )}
 
-      {(one(sp.error) || one(sp.notice)) &&<div className="space-y-2 px-5 pt-4 md:px-8">{one(sp.error) && <Notice>{one(sp.error)}</Notice>}{one(sp.notice) && <Notice tone="warn">{one(sp.notice)}</Notice>}</div>}
+      {v2 && st && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line/[.08] px-5 py-2.5 text-[13px] md:px-8">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-mute">Status</span>
+          <b>{st.stage}</b>
+          <span className="text-mute">·</span>
+          <span>Next: {st.next_title ? <>{st.next_title}{st.next_due && <span className="text-mute">, {dateTime(st.next_due)}</span>}</> : <span className="text-mute">none planned</span>}</span>
+          <span className="text-mute">·</span>
+          <span>Last: {st.last_outcome ? <>{st.last_outcome}{st.last_outcome_at && <span className="text-mute"> ({ago(st.last_outcome_at)})</span>}</> : <span className="text-mute">no outcome yet</span>}</span>
+          <span className="text-mute">·</span>
+          <span>Fit {st.fit_known}/5</span>
+          {st.heat && <><span className="text-mute">·</span><span className="capitalize">{st.heat}</span></>}
+          {st.health && <><span className="text-mute">·</span><span className={st.health === "on_track" ? "text-won" : st.health === "overdue" ? "text-bad" : "text-warn"}>{({ on_track: "On track", overdue: "Overdue", waiting_outcome: "Waiting for an outcome", no_next_step: "No next step" } as Record<string, string>)[st.health]}</span></>}
+        </div>
+      )}
+      {(one(sp.error) || one(sp.notice) || one(sp.next)) && <div className="space-y-2 px-5 pt-4 md:px-8">{one(sp.error) && <Notice>{one(sp.error)}</Notice>}{one(sp.next) && <Notice tone="ok">{one(sp.next)}</Notice>}{one(sp.notice) && <Notice tone={lostSuggest ? "warn" : "ok"}>{one(sp.notice)}</Notice>}</div>}
+      {lostSuggest && lostStage && !isLost && (
+        <div className="px-5 pt-2 md:px-8">
+          <form action={changeStage} className="flex flex-wrap items-center gap-2 rounded-xl border border-bad/30 bg-bad/10 px-4 py-3 text-[13.5px]">
+            <input type="hidden" name="lead_id" value={id} /><input type="hidden" name="stage_id" value={lostStage.id} />
+            <span>Mark this lead lost with the reason</span>
+            <select name="lost_reason_id" defaultValue={lostReason?.id ?? ""} className="input h-8 w-56" aria-label="Lost reason" required>
+              <option value="">Reason…</option>{refs.reasons.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </select>
+            <button className="btn h-8" type="submit">Mark lost</button>
+          </form>
+        </div>
+      )}
+      {pendingHere.length > 0 && (
+        <div className="px-5 pt-4 md:px-8">
+          <div role="alert" className="rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-[13.5px]">
+            <b className="text-warn">Your call {ago(pendingHere[0].started_at)} has no outcome yet.</b> Record it below so the CRM can plan the next step.
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-col xl:flex-row">
         <div className="min-w-0 flex-1">
@@ -244,11 +297,40 @@ export default async function LeadPage({ params, searchParams }: { params: Promi
           <div className="stagger space-y-6 px-5 py-6 md:px-8">
             {tab === "activity" && <>
               <section className="panel">
-                <div className="panel-head"><h2 className="panel-title">Log what happened</h2><Emoji name="writing" /></div>
+                <div className="panel-head">
+                  <h2 className="panel-title">Next step</h2>
+                  <span className="text-[12px] text-mute">{plan?.status === "active" && plan.label ? `Plan: ${plan.label} · step ${plan.step}` : plan?.status === "closed" ? "Plan ended" : plan?.status === "done" ? "Plan finished" : "No plan yet"}</span>
+                </div>
+                <div className="space-y-3 p-4">
+                  {!pbOn && <p className="text-[12.5px] text-warn">Playbooks are switched off: outcomes are saved, but no next steps are planned.</p>}
+                  {nextTask ? <>
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      {nextTask.action && <span className="rounded-md bg-accent/15 px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-accent-2">{ACTION_LABEL[nextTask.action] ?? nextTask.action}</span>}
+                      <span className="font-medium">{nextTask.title}</span>
+                      <span className={`text-[12.5px] ${nextTask.due_at && new Date(nextTask.due_at) < new Date() ? "font-medium text-bad" : "text-mute"}`}>due {dateTime(nextTask.due_at)}</span>
+                      {nextTask.assigned_to !== lead.assigned_to && <span className="text-[12.5px] text-warn">· for {who(nextTask.assigned_to)}</span>}
+                    </div>
+                    {nextTask.talking_points && <p className="border-l-2 border-line/20 pl-3 text-[13px] text-ink/80">{nextTask.talking_points}</p>}
+                    {nextTask.message && <WhatsAppMessage text={nextTask.message.text} phone={nextTask.message.phone} template={nextTask.message.template} />}
+                    {nextTask.action !== "call" && nextTask.action !== "log_visit" && (
+                      <form action={completeTask}><input type="hidden" name="task_id" value={nextTask.id} /><input type="hidden" name="return" value={leadRet} /><button className="btn-quiet h-8" type="submit">Mark done</button></form>
+                    )}
+                    {nextTask.action === "log_visit" && <Link href={tabHref("visits")} className="btn-quiet h-8 inline-flex">Log the visit outcome</Link>}
+                  </> : <p className="text-[13px] text-mute">{plan?.status === "closed" ? "No more follow-ups for this lead." : "Record a call outcome below and the CRM will plan the next step."}</p>}
+                </div>
+              </section>
+              <section className="panel">
+                <div className="panel-head"><h2 className="panel-title">What happened on the call?</h2><Emoji name="call" /></div>
+                <div className="p-4">
+                  <OutcomeForm action={recordOutcome} leadId={id} codes={callCodes} picks={picks} values={qual} ret={leadRet} callId={pendingHere[0]?.call_id ?? null} defaultCode={pendingHere[0]?.suggested_code ?? null} />
+                </div>
+              </section>
+              <details className="panel">
+                <summary className="panel-head cursor-pointer list-none"><h2 className="panel-title">Log something else (WhatsApp, email, meeting, note)</h2><Emoji name="writing" /></summary>
                 <form action={logActivity} className="grid gap-3 p-4 md:grid-cols-4">
                   <input type="hidden" name="lead_id" value={id} />
                   <div><label className="label" htmlFor="type">Type</label>
-                    <select id="type" name="type" className="input" defaultValue="call">
+                    <select id="type" name="type" className="input" defaultValue="whatsapp">
                       <option value="call">Call</option><option value="whatsapp">WhatsApp</option><option value="email">Email</option>
                       <option value="meeting">Meeting</option><option value="note">Note</option>
                     </select></div>
@@ -261,7 +343,7 @@ export default async function LeadPage({ params, searchParams }: { params: Promi
                   <div className="md:col-span-2"><label className="label" htmlFor="next_followup_note">Follow-up note</label><input id="next_followup_note" name="next_followup_note" className="input" placeholder="What to do on that call" /></div>
                   <div className="flex justify-end md:col-span-4"><button className="btn" type="submit">Save activity</button></div>
                 </form>
-              </section>
+              </details>
               <section>
                 <h2 className="display mb-4 text-[17px]">Timeline</h2>
                 {timeline.length === 0 ? <Empty emoji="sparkles">Nothing logged yet.</Empty> : (
@@ -391,14 +473,30 @@ export default async function LeadPage({ params, searchParams }: { params: Promi
                       </div>
                       {(v.outcome || v.feedback || v.notes) && <p className="mt-1 text-[13px] text-ink/85">{[v.outcome, v.feedback, v.notes].filter(Boolean).join(" · ")}</p>}
                       {v.status === "planned" && (
+                        <form action={recordVisitOutcome} className="mt-3 space-y-2 rounded-lg border border-accent/25 bg-accent/[.06] p-3">
+                          <input type="hidden" name="visit_id" value={v.id} /><input type="hidden" name="return" value={tabHref("visits")} />
+                          <div className="text-[12.5px] font-semibold">What happened at this visit?</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {visitCodes.map((c) => (
+                              <label key={c.code} className="chip cursor-pointer has-[:checked]:border-accent/70 has-[:checked]:bg-accent/20 has-[:checked]:text-ink">
+                                <input type="radio" name="code" value={c.code} className="sr-only" required />{c.label}
+                              </label>
+                            ))}
+                          </div>
+                          <textarea name="feedback" rows={2} className="input" placeholder="What they liked and what is holding them back (needed if the visit happened)" aria-label="Visit feedback" />
+                          <div className="flex flex-wrap items-end gap-2">
+                            <div><label className="label" htmlFor={`rs_${v.id}`}>New date, if moved</label><input id={`rs_${v.id}`} name="chosen_at" type="datetime-local" className="input w-56" /></div>
+                            <button className="btn ml-auto h-9" type="submit">Save visit outcome</button>
+                          </div>
+                        </form>
+                      )}
+                      {v.status === "planned" && (
                         <details className="mt-2">
-                          <summary className="cursor-pointer text-[12.5px] text-accent-2 underline">Update this visit</summary>
-                          <form action={updateVisit} className="mt-2 grid gap-2 md:grid-cols-4">
-                            <input type="hidden" name="lead_id" value={id} /><input type="hidden" name="visit_id" value={v.id} /><input type="hidden" name="kind" value={v.kind} />
-                            <select name="status" className="input" defaultValue="done" aria-label="What happened"><option value="done">It happened</option><option value="no_show">Customer didn&apos;t come</option><option value="cancelled">Cancelled</option></select>
-                            <select name="outcome" className="input" defaultValue="" aria-label="Outcome"><option value="">Outcome…</option>{(refs.picklists.visit_outcome ?? ["Liked it, wants a second visit", "Liked it, negotiating", "Booking expected", "Not interested", "Wants other options", "Family to visit"]).map((o) => <option key={o}>{o}</option>)}</select>
-                            <input name="feedback" className="input md:col-span-2" placeholder="What happened" aria-label="Feedback" />
-                            <div className="flex justify-end md:col-span-4"><button className="btn-quiet h-8" type="submit">Save</button></div>
+                          <summary className="cursor-pointer text-[12px] text-mute underline">Cancel this visit instead</summary>
+                          <form action={updateVisit} className="mt-2 flex flex-wrap gap-2">
+                            <input type="hidden" name="lead_id" value={id} /><input type="hidden" name="visit_id" value={v.id} /><input type="hidden" name="kind" value={v.kind} /><input type="hidden" name="status" value="cancelled" />
+                            <input name="feedback" className="input min-w-0 flex-1" placeholder="Why it was cancelled" aria-label="Reason" />
+                            <button className="btn-quiet h-9" type="submit">Cancel visit</button>
                           </form>
                         </details>
                       )}
@@ -528,15 +626,22 @@ export default async function LeadPage({ params, searchParams }: { params: Promi
                   <input name="lost_remarks" defaultValue={lead.lost_remarks ?? ""} className="input" placeholder="Remarks (optional)" aria-label="Lost remarks" />
                 </div>
               </details>
+              {v2 && (
+                <div className="space-y-2">
+                  <input name="shortlisted_unit" defaultValue={(lead as unknown as { shortlisted_unit: string | null }).shortlisted_unit ?? ""} className="input" placeholder="Unit shortlisted or cost sheet (for Negotiation)" aria-label="Unit shortlisted" />
+                  <p className="text-[11.5px] leading-snug text-faint">Moving forward needs: Qualified, one of budget, type or location · Site Visit Scheduled, a planned visit · Site Visit Done, a recorded visit · Negotiation, the unit above. Only an admin can move a lead back.</p>
+                </div>
+              )}
               <button className="btn w-full" type="submit">Update stage</button>
             </form>
-            <form action={setTemperature} className="mt-2 flex gap-2">
+            {!v2 && <form action={setTemperature} className="mt-2 flex gap-2">
               <input type="hidden" name="lead_id" value={id} />
               <select name="temperature" defaultValue={lead.temperature} className="input" aria-label="Temperature">
                 <option value="hot">Hot</option><option value="warm">Warm</option><option value="cold">Cold</option>
               </select>
               <button className="btn-quiet" type="submit">Set</button>
-            </form>
+            </form>}
+            {v2 && <p className="mt-2 text-[12px] text-mute">Heat is worked out from the stage and the next step{st?.heat ? <>: <b className="capitalize text-ink">{st.heat}</b></> : ""}.</p>}
           </Side>
 
           <Side title={<span className="flex items-center justify-between">Meetings & site visits <Link href={`${tabHref("visits")}#log`} className="text-[12px] font-normal text-accent-2 hover:underline">Log one</Link></span>}>
@@ -544,7 +649,7 @@ export default async function LeadPage({ params, searchParams }: { params: Promi
             {nextVisit && <p className="mt-1 text-[12.5px] text-accent-2">Next: {VISIT_KIND[nextVisit.kind] ?? "Site visit"} on {dateTime(nextVisit.scheduled_at)}</p>}
           </Side>
 
-          <Side title="Follow-up">
+          <Side title={<span className="flex items-center justify-between">Follow-up {qual.followup_source === "playbook" && <span className="text-[11.5px] font-normal text-accent-2">set by the playbook</span>}</span>}>
             <form action={setFollowUp} className="space-y-2">
               <input type="hidden" name="lead_id" value={id} />
               <input name="next_followup_at" type="datetime-local" className="input" aria-label="Follow-up time" />
@@ -609,7 +714,6 @@ export default async function LeadPage({ params, searchParams }: { params: Promi
           </Side>
         </aside>
       </div>
-      <AfterCallPrompt action={logCall} outcomes={outcomes.slice(0, 6)} />
     </>
   );
 }

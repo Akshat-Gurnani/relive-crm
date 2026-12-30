@@ -67,6 +67,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
     <>
       <PageHeader crumbs={[{ label: "Reports" }]}>
         <div className="flex flex-wrap gap-1.5">{PERIODS.map(([k, l]) => <Link key={k} href={`/reports?${new URLSearchParams({ p: k, sort })}`} className="chip" aria-current={p === k ? "true" : undefined}>{l}</Link>)}</div>
+        {profile.role !== "agent" && <Link href="/reports/status" className="chip">Lead status report →</Link>}
       </PageHeader>
       <Page>
         {err && <Notice>{err.message}</Notice>}

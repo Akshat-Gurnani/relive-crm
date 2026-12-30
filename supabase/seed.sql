@@ -3,11 +3,12 @@ insert into stages (name, kind, position, is_default) values
   ('New', 'open', 1, true),
   ('Yet To Talk', 'open', 2, false),
   ('Follow-up', 'open', 3, false),
-  ('Site Visit Scheduled', 'open', 4, false),
-  ('Site Visit Done', 'open', 5, false),
-  ('Negotiation', 'open', 6, false),
-  ('Booked', 'won', 7, false),
-  ('Lost', 'lost', 8, false)
+  ('Qualified', 'open', 4, false),
+  ('Site Visit Scheduled', 'open', 5, false),
+  ('Site Visit Done', 'open', 6, false),
+  ('Negotiation', 'open', 7, false),
+  ('Booked', 'won', 8, false),
+  ('Lost', 'lost', 9, false)
 on conflict (name) do nothing;
 
 insert into sources (name) values

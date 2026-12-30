@@ -23,6 +23,8 @@ export async function changeStage(formData: FormData) {
   const { sb } = await getStaff();
   const { data: stage } = await sb.from("stages").select("kind").eq("id", stageId!).single();
   const patch: Record<string, unknown> = { stage_id: stageId };
+  const unit = str(formData, "shortlisted_unit");
+  if (unit) patch.shortlisted_unit = unit;
   if (stage?.kind === "lost") {
     const reason = str(formData, "lost_reason_id");
     if (!reason) done(leadId, "A lost lead needs a reason.");

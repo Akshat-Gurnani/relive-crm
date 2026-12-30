@@ -7,6 +7,41 @@ import { Avatar, Empty, Page, PageHeader } from "@/components/ui";
 
 type Row = { id: string; lead_id: string | null; agent_id: string | null; direction: string; status: string; started_at: string; duration_seconds: number; phone_e164: string | null; outcome: string | null; provider: string | null; person: { full_name: string | null } | null };
 
+type Tap = { agent_id: string; platform: string; agent_result: string | null; away_seconds: number | null; measured_seconds: number | null; resolved_at: string | null };
+const PHONE: Record<string, string> = { ios: "iPhone web", android_app: "Android app", android_web: "Android web", desktop: "Computer" };
+
+const secs = (n: number) => (n < 60 ? `${n}s` : `${Math.floor(n / 60)}m ${n % 60}s`);
+
+// What tap-to-record captured, per agent and phone type, so it is visible what works and what does not.
+function TapTable({ taps, name }: { taps: Tap[]; name: (id: string) => string }) {
+  const groups = new Map<string, Tap[]>();
+  for (const t of taps) { const k = `${t.agent_id}|${t.platform}`; groups.set(k, [...(groups.get(k) ?? []), t]); }
+  if (!groups.size) return null;
+  return (
+    <section className="panel overflow-x-auto">
+      <div className="panel-head"><h2 className="panel-title">Call taps</h2><span className="text-[12px] text-mute">away time is an estimate, not talk time</span></div>
+      <table className="w-full">
+        <thead><tr><th className="th">Agent</th><th className="th">Phone</th>{["Taps", "Connected", "No answer", "Didn't call", "Waiting", "Phone verified", "Avg away", "Check"].map((h) => <th key={h} className="th text-right">{h}</th>)}</tr></thead>
+        <tbody>{[...groups.entries()].map(([k, g]) => {
+          const [id, platform] = k.split("|");
+          const n = (f: (t: Tap) => boolean) => g.filter(f).length;
+          const away = g.filter((t) => t.agent_result === "connected" && t.away_seconds != null);
+          // said connected but back almost at once, or the phone log shows no talk time
+          const check = n((t) => t.agent_result === "connected" && (t.measured_seconds === 0 || (t.away_seconds != null && t.away_seconds < 15)));
+          return (
+            <tr key={k} className="row">
+              <td className="td">{name(id)}</td><td className="td">{PHONE[platform] ?? platform}</td>
+              {[g.length, n((t) => t.agent_result === "connected"), n((t) => t.agent_result === "not_answered"), n((t) => t.agent_result === "not_dialled"), n((t) => !t.resolved_at), n((t) => t.measured_seconds != null)].map((v, i) => <td key={i} className="td text-right tabular-nums">{v}</td>)}
+              <td className="td text-right tabular-nums">{away.length ? secs(Math.round(away.reduce((s, t) => s + t.away_seconds!, 0) / away.length)) : "–"}</td>
+              <td className="td text-right tabular-nums text-bad">{check || ""}</td>
+            </tr>
+          );
+        })}</tbody>
+      </table>
+    </section>
+  );
+}
+
 // Call history and analytics, the replacement for Cratio's Call History, Call Analytics and Call Toppers.
 export default async function Calls({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams;
@@ -24,6 +59,11 @@ export default async function Calls({ searchParams }: { searchParams: Promise<Re
   const rows = (data ?? []) as unknown as Row[];
   const connected = rows.filter((r) => r.status === "connected");
   const talk = connected.reduce((n, r) => n + r.duration_seconds, 0);
+  const timed = connected.filter((r) => r.duration_seconds > 0).length; // calls saved from a tap carry no talk time
+  let tq = sb.from("call_attempts").select("agent_id,platform,agent_result,away_seconds,measured_seconds,resolved_at")
+    .gte("tapped_at", `${from}T00:00:00+05:30`).lte("tapped_at", `${to}T23:59:59.999+05:30`).limit(5000);
+  if (agent) tq = tq.eq("agent_id", agent);
+  const taps = ((await tq).data ?? []) as Tap[];
   const byAgent = new Map<string, { dialed: number; connected: number; talk: number; incoming: number; missed: number; longest: number }>();
   for (const r of rows) {
     const k = r.agent_id ?? "none";
@@ -36,7 +76,7 @@ export default async function Calls({ searchParams }: { searchParams: Promise<Re
   const toppers = [...byAgent.entries()].sort((a, b) => b[1].talk - a[1].talk);
   const tiles = [
     ["Calls", rows.length.toLocaleString("en-IN")], ["Connected", `${pct(connected.length, rows.length)}`], ["Talk time", minutes(talk / 60)],
-    ["Avg connected call", connected.length ? minutes(talk / connected.length / 60) : "–"], ["Incoming", String(rows.filter((r) => r.direction === "incoming").length)],
+    ["Avg connected call", timed ? minutes(talk / timed / 60) : "–"], ["Incoming", String(rows.filter((r) => r.direction === "incoming").length)],
     ["Missed", String(rows.filter((r) => r.status === "missed").length)],
   ];
   return (
@@ -58,6 +98,7 @@ export default async function Calls({ searchParams }: { searchParams: Promise<Re
         <section className="stagger grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
           {tiles.map(([l, v]) => <div key={l} className="panel lift p-4"><div className="text-[12px] text-mute">{l}</div><div className="figure mt-2 text-[26px] leading-none">{v}</div></div>)}
         </section>
+        <TapTable taps={taps} name={(id) => refs.staffName.get(id) ?? "Unknown"} />
         {toppers.length > 0 && (
           <section className="panel overflow-x-auto">
             <div className="panel-head"><h2 className="panel-title">Call toppers</h2><span className="text-[12px] text-mute">by talk time</span></div>

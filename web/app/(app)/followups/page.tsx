@@ -3,8 +3,7 @@ import { redirect } from "next/navigation";
 import { canLead, canWorkLeads, getStaff } from "@/lib/session";
 import { ago, dateTime, one, todayIST } from "@/lib/format";
 import { Avatar, Emoji, Page, PageHeader, TempBadge, type EmojiName } from "@/components/ui";
-import { AfterCallPrompt, CallButton } from "@/components/client";
-import { logCall } from "../leads/[id]/actions";
+import { CallButton } from "@/components/client";
 import type { LeadRow, Stage } from "@/lib/types";
 
 type Search = Promise<Record<string, string | string[] | undefined>>;
@@ -72,7 +71,6 @@ export default async function FollowUps({ searchParams }: { searchParams: Search
         <Group title="Older, never contacted" emoji="zap" tone="mute" rows={oldNew} total={tOldNew} when="created" empty="No older leads are waiting for a first call." note="Leads that arrived more than 30 days ago, newest first. Mostly from the Cratio import." />
         <Group title="Backlog, overdue over 30 days" emoji="clock" tone="mute" rows={backlog} total={tBacklog} when="followup" empty="No old overdue follow-ups." note="Follow-ups missed more than 30 days ago, most recent first. Reschedule or close them in bulk from Leads." />
       </Page>
-      <AfterCallPrompt action={logCall} outcomes={["Connected, interested", "Connected, call later", "Connected, not interested", "No answer", "Busy", "Switched off"]} />
     </>
   );
 }

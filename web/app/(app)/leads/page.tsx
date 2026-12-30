@@ -54,7 +54,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
     <>
       <PageHeader crumbs={view === "all" ? [{ label: "Leads" }] : [{ label: "Leads", href: "/leads" }, { label: current?.[1] ?? view }]}>
         <span className="text-[12.5px] text-mute"><span className="figure text-[15px] text-ink">{total.toLocaleString("en-IN")}</span> {total === 1 ? "lead" : "leads"}</span>
-        <a href={`/leads/export${qsNow ? `?${qsNow}` : ""}`} className="btn-quiet">Export</a>
+        {(profile.role === "admin" || profile.role === "manager") && <a href={`/leads/export${qsNow ? `?${qsNow}` : ""}`} className="btn-quiet">Export</a>}
         {manage && <Link href="/leads/import" className="btn-quiet">Import</Link>}
         <Link href="/leads/new" className="btn"><span className="text-[15px] leading-none">+</span> Add lead</Link>
       </PageHeader>

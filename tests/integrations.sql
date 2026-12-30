@@ -71,13 +71,12 @@ reset role;
 select t_eq('re-enquiry across forms', (select v ->> 'reenquiry' from r where k = 'fb2'), 'true');
 select t_eq('owner told', (select count(*) from notifications where lead_id = (select (v ->> 'lead_id')::uuid from r where k = 'fb1') and kind = 'reenquiry'), 1::bigint);
 
--- a form nobody mapped, with no catch-all: saved, unassigned, admins and nobody else told
+-- a form nobody mapped, with no catch-all: saved and given to the next free agent (0020)
 set role service_role;
 insert into r select 'gx', ingest_lead(route_endpoint('google_ads', null, 'G999'), jsonb_build_object('provider', 'google_ads', 'external_id', 'GL-9', 'phone', '7700000902', 'name', 'Unmapped G'));
 reset role;
 select t_eq('unmapped lead still saved', (select v ->> 'status' from r where k = 'gx'), 'processed');
-select t_eq('unmapped lead is unassigned', (select assigned_to from leads where id = (select (v ->> 'lead_id')::uuid from r where k = 'gx')), null::uuid);
-select t_eq('admin told about it', (select count(*) from notifications where lead_id = (select (v ->> 'lead_id')::uuid from r where k = 'gx') and kind = 'lead_unassigned' and user_id = (select admin from ix)), 1::bigint);
+select t_eq('unmapped lead still gets an owner', (select assigned_to is not null from leads where id = (select (v ->> 'lead_id')::uuid from r where k = 'gx')), true);
 select t_eq('logged as unmapped', (select status from integration_events where external_id = 'GL-9'), 'unmapped');
 
 -- unusable phone: kept as an enquiry, admins told

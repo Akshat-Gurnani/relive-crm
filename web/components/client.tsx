@@ -1,4 +1,5 @@
 "use client";
+import { recordTap } from "@/lib/call-tap";
 import { useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 
@@ -45,64 +46,11 @@ export function ConfirmButton({ children, className = "btn-quiet", name, value }
     : <button type="button" className={className} onClick={() => { setArmed(true); setTimeout(() => setArmed(false), 4000); }}>{children}</button>;
 }
 
-// Tap-to-call that remembers the call, then offers to log it when the agent comes back to the app (iPhone and web).
 export function CallButton({ leadId, phone, className = "btn-quiet", label = "Call" }: { leadId: string; phone: string; className?: string; label?: string }) {
   return (
-    <a
-      href={`tel:${phone}`} className={className}
-      onClick={() => { try { sessionStorage.setItem("pending-call", JSON.stringify({ leadId, phone, at: Date.now() })); } catch {} }}
-    >
+    <a href={`tel:${phone}`} className={className} onClick={() => recordTap(leadId, phone)}>
       <img src="/emoji/call.svg" alt="" width={14} height={14} />{label}
     </a>
-  );
-}
-
-export function AfterCallPrompt({ action, outcomes }: { action: (f: FormData) => void; outcomes: string[] }) {
-  const [pending, setPending] = useState<{ leadId: string; phone: string; at: number; secs: number } | null>(null);
-  useEffect(() => {
-    const check = () => {
-      if (document.visibilityState !== "visible") return;
-      try {
-        const raw = sessionStorage.getItem("pending-call");
-        if (!raw) return;
-        const p = JSON.parse(raw);
-        const secs = Math.round((Date.now() - p.at) / 1000);
-        if (secs < 4) return;
-        sessionStorage.removeItem("pending-call");
-        setPending({ ...p, secs: Math.max(0, secs - 5) });
-      } catch {}
-    };
-    document.addEventListener("visibilitychange", check);
-    window.addEventListener("focus", check);
-    return () => { document.removeEventListener("visibilitychange", check); window.removeEventListener("focus", check); };
-  }, []);
-  if (!pending) return null;
-  return (
-    <div className="fixed inset-0 z-50 grid place-items-end bg-black/50 p-4 backdrop-blur-sm sm:place-items-center" role="dialog" aria-label="Log this call">
-      <form action={action} className="panel page-in w-full max-w-md space-y-3 p-5">
-        <div className="flex items-center justify-between">
-          <h2 className="display text-[17px]">How did the call go?</h2>
-          <button type="button" className="btn-ghost" onClick={() => setPending(null)}>Skip</button>
-        </div>
-        <p className="text-[12.5px] text-mute">Away for about {Math.floor(pending.secs / 60)}m {pending.secs % 60}s. Adjust the talk time if needed.</p>
-        <input type="hidden" name="lead_id" value={pending.leadId} />
-        <input type="hidden" name="phone" value={pending.phone} />
-        <input type="hidden" name="direction" value="outgoing" />
-        <div className="grid grid-cols-2 gap-2">
-          {outcomes.map((o) => (
-            <label key={o} className="chip cursor-pointer justify-center has-[:checked]:border-accent/60 has-[:checked]:bg-accent/15 has-[:checked]:text-ink">
-              <input type="radio" name="outcome" value={o} className="sr-only" required />{o}
-            </label>
-          ))}
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          <div><label className="label" htmlFor="pc_dur">Talk time (seconds)</label><input id="pc_dur" name="duration_seconds" type="number" min={0} defaultValue={pending.secs} className="input" /></div>
-          <div><label className="label" htmlFor="pc_fu">Next follow-up</label><input id="pc_fu" name="next_followup_at" type="datetime-local" className="input" /></div>
-        </div>
-        <textarea name="notes" rows={2} className="input" placeholder="Notes (optional)" aria-label="Notes" />
-        <button className="btn w-full" type="submit">Save call</button>
-      </form>
-    </div>
   );
 }
 

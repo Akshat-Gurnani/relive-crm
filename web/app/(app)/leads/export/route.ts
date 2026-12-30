@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { canWorkLeads, getStaff } from "@/lib/session";
+import { getStaff } from "@/lib/session";
 import { applyLeadFilters, openStageIds, searchSelect } from "@/lib/leads-query";
 import { getRefs } from "@/lib/refs";
 import { toCsv } from "@/lib/csv";
@@ -9,7 +9,8 @@ const SELECT = "id,created_at,priority,temperature,lead_type,budget_band,unit_si
 // Exports the leads matching the current list filters. Row level security limits it to what the user can see.
 export async function GET(req: NextRequest) {
   const { sb, profile } = await getStaff();
-  if (!canWorkLeads(profile.role)) return new NextResponse("Not allowed", { status: 403 });
+  // bulk download of phone numbers is for admins and team leaders only
+  if (profile.role !== "admin" && profile.role !== "manager") return new NextResponse("Not allowed", { status: 403 });
   const sp = Object.fromEntries(req.nextUrl.searchParams.entries());
   const refs = await getRefs();
   const open = await openStageIds(sb);
